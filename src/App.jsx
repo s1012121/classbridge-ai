@@ -1,5 +1,5 @@
 import { LayoutDashboard, School, ScrollText, Sparkles } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import Builder from './components/Builder'
 import Dashboard from './components/Dashboard'
 import HistoryLog from './components/HistoryLog'
@@ -11,6 +11,7 @@ import {
   exampleNotes,
   formatLongDate,
   studentById,
+  syncStudents,
 } from './content'
 
 const NAV = [
@@ -19,7 +20,22 @@ const NAV = [
   { id: 'history', label: '溝通歷史紀錄', en: 'History', icon: ScrollText },
 ]
 
-const leo = STUDENTS[0]
+const STORAGE_KEYS = {
+  students: 'classbridge_students_v1',
+  classInfo: 'classbridge_classinfo_v1',
+  history: 'classbridge_history_v1',
+}
+
+function loadJson(key, fallback) {
+  try {
+    const raw = window.localStorage.getItem(key)
+    if (!raw) return fallback
+    const parsed = JSON.parse(raw)
+    return parsed ?? fallback
+  } catch {
+    return fallback
+  }
+}
 
 function signatureOf({ studentId, tagIds, tone, english }) {
   return JSON.stringify({
@@ -31,6 +47,7 @@ function signatureOf({ studentId, tagIds, tone, english }) {
 }
 
 function retargetEnglish(text, from, to) {
+  if (!from || !to) return text
   const samples = exampleNotes(from).map((example) => example.text)
   if (!text.trim() || samples.includes(text)) return exampleNotes(to)[0].text
   return text.replaceAll(from.en, to.en)
@@ -53,9 +70,20 @@ async function copyText(text) {
 }
 
 export default function App() {
+  const [students, setStudents] = useState(() => {
+    const initial = loadJson(STORAGE_KEYS.students, STUDENTS)
+    const valid = Array.isArray(initial) && initial.length > 0 ? initial : STUDENTS
+    syncStudents(valid)
+    return valid
+  })
+  const [classInfo, setClassInfo] = useState(() => ({
+    ...CLASS_INFO,
+    ...loadJson(STORAGE_KEYS.classInfo, CLASS_INFO),
+  }))
+  const [history, setHistory] = useState(() => loadJson(STORAGE_KEYS.history, buildSeedHistory()))
+
   const [view, setView] = useState('dashboard')
-  const [history, setHistory] = useState(() => buildSeedHistory())
-  const [studentId, setStudentId] = useState(leo.id)
+  const [studentId, setStudentId] = useState(() => students[0]?.id ?? STUDENTS[0].id)
   const [tagIds, setTagIds] = useState(['speak', 'phonics'])
   const [tone, setTone] = useState('warm')
   const [english, setEnglish] = useState(
@@ -66,6 +94,32 @@ export default function App() {
   const [savedId, setSavedId] = useState(null)
   const [copied, setCopied] = useState(false)
   const [toast, setToast] = useState('')
+
+  syncStudents(students)
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(STORAGE_KEYS.students, JSON.stringify(students))
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [students])
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(STORAGE_KEYS.classInfo, JSON.stringify(classInfo))
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [classInfo])
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(STORAGE_KEYS.history, JSON.stringify(history))
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [history])
 
   const signature = useMemo(
     () => signatureOf({ studentId, tagIds, tone, english }),
@@ -85,10 +139,10 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
-  function changeStudent(nextId) {
+  function changeStudent(nextId, list = students) {
     if (nextId === studentId) return
-    const from = studentById(studentId)
-    const to = studentById(nextId)
+    const from = studentById(studentId, list)
+    const to = studentById(nextId, list)
     setEnglish((current) => retargetEnglish(current, from, to))
     setStudentId(nextId)
   }
@@ -96,6 +150,66 @@ export default function App() {
   function pickStudent(nextId) {
     changeStudent(nextId)
     openView('builder')
+  }
+
+  function addStudent({ zh, en, gender, status }) {
+    const newStudent = {
+      id: `stu-${crypto.randomUUID().slice(0, 8)}`,
+      zh: zh.trim(),
+      en: en.trim(),
+      gender: gender === 'girl' ? 'girl' : 'boy',
+      status: status || 'present',
+    }
+    const nextList = [...students, newStudent]
+    syncStudents(nextList)
+    setStudents(nextList)
+    notify(`已新增學生：${newStudent.zh} ${newStudent.en}`)
+  }
+
+  function updateStudent(id, patch) {
+    const oldStudent = studentById(id, students)
+    const nextList = students.map((student) => (student.id === id ? { ...student, ...patch } : student))
+    syncStudents(nextList)
+    setStudents(nextList)
+    if (id === studentId && oldStudent && patch.en && patch.en !== oldStudent.en) {
+      const updated = studentById(id, nextList)
+      setEnglish((current) => retargetEnglish(current, oldStudent, updated))
+    }
+    notify('已更新學生資料')
+  }
+
+  function deleteStudent(id) {
+    if (students.length <= 1) {
+      notify('班級至少需保留 1 位學生')
+      return
+    }
+    const target = studentById(id, students)
+    const nextList = students.filter((student) => student.id !== id)
+    syncStudents(nextList)
+    setStudents(nextList)
+    if (studentId === id && nextList[0]) {
+      changeStudent(nextList[0].id, nextList)
+    }
+    notify(`已移除學生${target ? `：${target.zh}` : ''}`)
+  }
+
+  function updateClassInfo(patch) {
+    setClassInfo((current) => ({ ...current, ...patch }))
+    notify('已更新課程與班級資訊')
+  }
+
+  function resetDemoData() {
+    syncStudents(STUDENTS)
+    setStudents(STUDENTS)
+    setClassInfo(CLASS_INFO)
+    const seed = buildSeedHistory()
+    setHistory(seed)
+    setStudentId(STUDENTS[0].id)
+    setEnglish(
+      "Leo did a great job in role-play today, though he needs a bit more practice with 'th' sounds.",
+    )
+    setResult(null)
+    notify('已恢復為預設範例資料')
   }
 
   function applyExample(example) {
@@ -109,12 +223,13 @@ export default function App() {
     setPhase('loading')
     setCopied(false)
     await new Promise((resolve) => window.setTimeout(resolve, 800))
-    const student = studentById(snapshot.studentId)
+    const student = studentById(snapshot.studentId, students) || students[0]
     const composed = compose({
       student,
       tagIds: snapshot.tagIds,
       tone: snapshot.tone,
       english: snapshot.english,
+      classInfo,
     })
     setResult({
       id: crypto.randomUUID(),
@@ -135,10 +250,12 @@ export default function App() {
 
   function saveResult() {
     if (!result || stale || saved) return
+    const student = studentById(result.studentId, students)
     const item = {
       id: crypto.randomUUID(),
       createdAt: new Date().toISOString(),
       studentId: result.studentId,
+      studentSnapshot: student ? { zh: student.zh, en: student.en, gender: student.gender } : undefined,
       tone: result.tone,
       tagIds: result.tagIds,
       english: result.english,
@@ -185,12 +302,12 @@ export default function App() {
           })}
         </nav>
         <div className="mt-auto rounded-2xl bg-[#F7F4EF] px-3 py-3">
-          <p className="text-sm font-medium">{CLASS_INFO.school}</p>
-          <p className="text-xs text-[#6B645C]">{CLASS_INFO.schoolEn}</p>
+          <p className="text-sm font-medium">{classInfo.school}</p>
+          <p className="text-xs text-[#6B645C]">{classInfo.schoolEn}</p>
           <p className="mt-2 text-xs leading-5 text-[#5C564F]">
-            {CLASS_INFO.className} · {CLASS_INFO.classEn}
+            {classInfo.className} · {classInfo.classEn}
             <br />
-            {CLASS_INFO.teacher} · {CLASS_INFO.teacherEn}
+            {classInfo.teacher} · {classInfo.teacherEn}
           </p>
         </div>
       </aside>
@@ -222,12 +339,24 @@ export default function App() {
         <main className="px-4 py-6 md:px-8 md:py-8">
           <div className="mx-auto max-w-6xl">
             <p className="mb-5 hidden text-sm text-[#6B645C] md:block">
-              {dateLabel} · {CLASS_INFO.school} {CLASS_INFO.className}
+              {dateLabel} · {classInfo.school} {classInfo.className}
             </p>
-            {view === 'dashboard' ? <Dashboard students={STUDENTS} history={history} onPickStudent={pickStudent} /> : null}
+            {view === 'dashboard' ? (
+              <Dashboard
+                students={students}
+                classInfo={classInfo}
+                history={history}
+                onPickStudent={pickStudent}
+                onAddStudent={addStudent}
+                onUpdateStudent={updateStudent}
+                onDeleteStudent={deleteStudent}
+                onUpdateClassInfo={updateClassInfo}
+                onResetDemo={resetDemoData}
+              />
+            ) : null}
             {view === 'builder' ? (
               <Builder
-                students={STUDENTS}
+                students={students}
                 studentId={studentId}
                 tagIds={tagIds}
                 tone={tone}
@@ -238,7 +367,9 @@ export default function App() {
                 saved={saved}
                 copied={copied}
                 onStudentChange={changeStudent}
-                onToggleTag={(id) => setTagIds((current) => (current.includes(id) ? current.filter((tag) => tag !== id) : [...current, id]))}
+                onToggleTag={(id) =>
+                  setTagIds((current) => (current.includes(id) ? current.filter((tag) => tag !== id) : [...current, id]))
+                }
                 onToneChange={setTone}
                 onEnglishChange={setEnglish}
                 onApplyExample={applyExample}
@@ -247,7 +378,7 @@ export default function App() {
                 onSave={saveResult}
               />
             ) : null}
-            {view === 'history' ? <HistoryLog history={history} /> : null}
+            {view === 'history' ? <HistoryLog history={history} students={students} /> : null}
           </div>
         </main>
       </div>
