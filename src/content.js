@@ -9,6 +9,7 @@ export const CLASS_INFO = {
   unitEn: 'At the Supermarket',
   unitZh: '在超市',
   period: '14:00–15:00',
+  keywords: ['apple', 'milk', 'bread', 'How much is it?'],
 }
 
 export const STUDENTS = [
@@ -19,6 +20,12 @@ export const STUDENTS = [
   { id: 'sophie', zh: '黃宥恩', en: 'Sophie', gender: 'girl', status: 'late' },
   { id: 'ethan', zh: '吳承恩', en: 'Ethan', gender: 'boy', status: 'present' },
 ]
+
+let runtimeStudents = [...STUDENTS]
+
+export function syncStudents(list) {
+  runtimeStudents = Array.isArray(list) ? list : [...STUDENTS]
+}
 
 export const STATUS = {
   present: { label: '出席', chip: 'bg-[#E7F2EB] text-[#1F4D3A]' },
@@ -45,7 +52,7 @@ export const TAGS = [
     id: 'vocab',
     label: '單字測驗滿分',
     admin: '單字測驗滿分',
-    warm: () => '單字小測拿到滿分，超市主題的字記得又快又準，老師很替孩子開心。',
+    warm: () => '單字小測拿到滿分，本單元的主題單字記得又快又準，老師很替孩子開心。',
     plain: () => '單字小測滿分，目標單字的認讀與意思掌握穩定。',
   },
   {
@@ -71,12 +78,12 @@ export const TONES = [
 
 const AVATAR_COLORS = ['#1F4D3A', '#3E5C4C', '#6A5344', '#2C3E6B', '#3F6B5A', '#7A6248']
 
-export function studentById(id) {
-  return STUDENTS.find((student) => student.id === id)
+export function studentById(id, list = runtimeStudents) {
+  return list.find((student) => student.id === id) || STUDENTS.find((student) => student.id === id)
 }
 
 export function voice(student) {
-  const girl = student.gender === 'girl'
+  const girl = student?.gender === 'girl'
   return {
     subject: girl ? 'she' : 'he',
     child: girl ? '她' : '他',
@@ -84,11 +91,17 @@ export function voice(student) {
 }
 
 export function avatarColor(studentId) {
-  const index = STUDENTS.findIndex((student) => student.id === studentId)
-  return AVATAR_COLORS[(index + AVATAR_COLORS.length) % AVATAR_COLORS.length]
+  const index = runtimeStudents.findIndex((student) => student.id === studentId)
+  if (index >= 0) return AVATAR_COLORS[index % AVATAR_COLORS.length]
+  let hash = 0
+  for (let i = 0; i < String(studentId).length; i += 1) {
+    hash = (hash * 31 + String(studentId).charCodeAt(i)) >>> 0
+  }
+  return AVATAR_COLORS[hash % AVATAR_COLORS.length]
 }
 
 export function displayName(student) {
+  if (!student) return '未命名學生'
   return `${student.zh} ${student.en}`
 }
 
@@ -107,7 +120,7 @@ export function exampleNotes(student) {
       label: '專心運用新單字',
       tone: 'plain',
       tagIds: ['vocab', 'focus', 'interact'],
-      text: `${student.en} was very focused during the supermarket role-play and used new vocabulary naturally. Please review "How much is it?" at home.`,
+      text: `${student.en} was very focused during the class role-play and used new vocabulary naturally. Please review "How much is it?" at home.`,
     },
   ]
 }
@@ -179,18 +192,18 @@ export function translateNote(english, student) {
     'i',
   )
   if (roleplay.test(normalized)) {
-    return `${student.en} 今天在超市角色扮演裡表現得很棒，不過${child}的 th 發音還需要再多練一點。`
+    return `${student.en} 今天在角色扮演裡表現得很棒，不過${child}的 th 發音還需要再多練一點。`
   }
 
   const focused = new RegExp(
-    `${student.en} was very focused during the supermarket role-play and used new vocabulary naturally\\.`,
+    `${student.en} was very focused during the (supermarket|class) role-play and used new vocabulary naturally\\.`,
     'i',
   )
   const review = /please review "how much is it\??" at home/i.test(normalized)
     ? '也請在家複習 "How much is it?"（這個多少錢？）。'
     : ''
   if (focused.test(normalized)) {
-    return `${student.en} 在超市角色扮演時非常專心，也能把新單字自然說出來。${review}`
+    return `${student.en} 在角色扮演時非常專心，也能把新單字自然說出來。${review}`
   }
 
   const bits = []
@@ -217,41 +230,41 @@ function suggestionLines(student, tagIds, english) {
     pool.push('跟讀 this、thank you、three，各 5 次，記得讓舌頭輕輕伸出')
   }
   if (/how much is it/i.test(english)) {
-    pool.push('在家玩一次結帳，輪流問 "How much is it?"（這個多少錢？）')
+    pool.push('在家玩一次對話練習，輪流問 "How much is it?"（這個多少錢？）')
   }
   if (tagIds.includes('vocab')) {
-    pool.push('從今天的超市單字挑 4 個，每個說一個很短的句子')
+    pool.push('從今天的課程單字挑 4 個，每個說一個很短的句子')
   }
   if (tagIds.includes('speak')) {
-    pool.push('用 3 分鐘角色扮演：一位當店員、一位當顧客')
+    pool.push('用 3 分鐘角色扮演：一位當發問者、一位當回答者')
   }
   if (tagIds.includes('focus')) {
     pool.push('複習以 8 分鐘為一輪，中間休息一下再繼續')
   }
   if (tagIds.includes('interact')) {
-    pool.push(`請 ${student.en} 用一兩個英文句子，告訴您今天超市課發生的事`)
+    pool.push(`請 ${student.en} 用一兩個英文句子，告訴您今天課堂發生的事`)
   }
   if (student.status === 'leave' && pool.length === 0) {
-    pool.push('方便時把今天的超市單字讀給孩子聽，下次回教室再一起補角色扮演')
+    pool.push('方便時把今天的單元單字讀給孩子聽，下次回教室再一起補角色扮演')
   }
   if (pool.length === 0) {
-    pool.push('一起把今天的超市句型讀一遍，再讓孩子當店員說一次價格')
+    pool.push('一起把今天的重點句型讀一遍，再讓孩子開口練習一次')
   }
   return pool.slice(0, 2)
 }
 
-function openingFor(student, tone) {
+function openingFor(student, tone, info = CLASS_INFO) {
   const name = `${student.zh}（${student.en}）`
-  const lesson = `${CLASS_INFO.unitCode}「${CLASS_INFO.unitEn}／${CLASS_INFO.unitZh}」`
+  const lesson = `${info.unitCode}「${info.unitEn}／${info.unitZh}」`
   if (student.status === 'leave') {
     return tone === 'warm'
       ? `${name}家長，您好：\n今天 ${student.en} 請假，我們在教室裡很想念孩子。下面整理了 ${lesson} 的學習重點，方便之後慢慢補上，沒有壓力。`
       : `${name}家長您好：\n${student.en} 今日請假，未進教室。以下為 ${lesson} 的學習重點備忘，供補課時參考。`
   }
   if (tone === 'warm') {
-    return `${name}家長，您好：\n我是${CLASS_INFO.school}${CLASS_INFO.className}的${CLASS_INFO.teacher}。想用幾句話跟您分享今天 ${lesson} 的上課情形，也附上外師的英文原話與中文意思。`
+    return `${name}家長，您好：\n我是${info.school}${info.className}的${info.teacher}。想用幾句話跟您分享今天 ${lesson} 的上課情形，也附上外師的英文原話與中文意思。`
   }
-  return `${name}家長您好：\n以下是今日 ${CLASS_INFO.unitCode}: ${CLASS_INFO.unitEn}（${CLASS_INFO.unitZh}）的學習紀錄，供您掌握課堂狀況。`
+  return `${name}家長您好：\n以下是今日 ${info.unitCode}: ${info.unitEn}（${info.unitZh}）的學習紀錄，供您掌握課堂狀況。`
 }
 
 function closingFor(tone) {
@@ -259,7 +272,7 @@ function closingFor(tone) {
   return '若希望調整學習重點，直接回覆這則訊息即可。'
 }
 
-export function compose({ student, tagIds, tone, english }) {
+export function compose({ student, tagIds, tone, english, classInfo = CLASS_INFO }) {
   const selected = TAGS.filter((tag) => tagIds.includes(tag.id))
   const spoken = voice(student)
   const translation = translateNote(english, student)
@@ -267,10 +280,10 @@ export function compose({ student, tagIds, tone, english }) {
   const feedback = []
 
   if (student.status === 'late') {
-    feedback.push(`${student.en} 今天稍晚進教室，安頓好之後有跟上超市主題的活動。`)
+    feedback.push(`${student.en} 今天稍晚進教室，安頓好之後有跟上本單元的課堂活動。`)
   }
   if (selected.length === 0) {
-    feedback.push('今天有跟上超市主題的課堂節奏，整體狀況穩定。')
+    feedback.push('今天有跟上本單元的課堂節奏，整體狀況穩定。')
   } else {
     selected.forEach((tag) => feedback.push(tag[tone](student, spoken)))
   }
@@ -278,7 +291,7 @@ export function compose({ student, tagIds, tone, english }) {
   const suggestionLead = tone === 'warm' ? '不用安排得很長，做到下面幾件事就很夠。' : '建議複習控制在 10 分鐘內。'
   const original = english.trim()
   const lineMessage = [
-    openingFor(student, tone),
+    openingFor(student, tone, classInfo),
     '',
     '【今日學習回饋】',
     ...feedback.map((line) => `・${line}`),
@@ -292,7 +305,7 @@ export function compose({ student, tagIds, tone, english }) {
     ...tips.map((tip) => `・${tip}`),
     '',
     closingFor(tone),
-    `— ClassBridge｜${CLASS_INFO.school} ${CLASS_INFO.className}`,
+    `— ClassBridge｜${classInfo.school} ${classInfo.className}`,
   ].join('\n')
 
   const highlights = []
@@ -304,8 +317,8 @@ export function compose({ student, tagIds, tone, english }) {
   const uniqueHighlights = [...new Set(highlights)]
 
   const adminSummary = [
-    `學生：${displayName(student)}｜${STATUS[student.status].label}`,
-    `課程：${CLASS_INFO.unitCode} ${CLASS_INFO.unitEn}（${CLASS_INFO.unitZh}）｜${CLASS_INFO.period}`,
+    `學生：${displayName(student)}｜${STATUS[student.status]?.label || '出席'}`,
+    `課程：${classInfo.unitCode} ${classInfo.unitEn}（${classInfo.unitZh}）｜${classInfo.period}`,
     `語氣：${tone === 'warm' ? '親切鼓勵型' : '客觀建議型'}`,
     `課堂標籤：${selected.length ? selected.map((tag) => tag.label).join('、') : '未勾選，依外師短評整理'}`,
     `教務摘要：${uniqueHighlights.join('；') || '依外師短評整理，無額外標籤'}。`,
@@ -315,12 +328,13 @@ export function compose({ student, tagIds, tone, english }) {
   return { lineMessage, adminSummary, translation }
 }
 
-export function todayProgress(history) {
+export function todayProgress(history, students = runtimeStudents) {
   const todays = history.filter((item) => isToday(item.createdAt))
-  const ids = [...new Set(todays.map((item) => item.studentId))]
+  const validIds = new Set(students.map((student) => student.id))
+  const ids = [...new Set(todays.map((item) => item.studentId))].filter((id) => validIds.has(id))
   return {
     done: ids.length,
-    total: STUDENTS.length,
+    total: students.length,
     ids,
     slips: todays.length,
     latest: todays[0] ?? null,
@@ -332,6 +346,7 @@ export function buildSeedHistory() {
     const student = studentById(draft.studentId)
     return {
       ...draft,
+      studentSnapshot: student ? { zh: student.zh, en: student.en, gender: student.gender } : undefined,
       ...compose({
         student,
         tagIds: draft.tagIds,
